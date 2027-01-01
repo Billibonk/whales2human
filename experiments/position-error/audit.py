@@ -128,11 +128,16 @@ def rows(tracks, old=False):
     return result, count
 
 
+class InsufficientSupport(ValueError):
+    """A required design or baseline condition failed."""
+
+
 def errors(train, test):
     def fit(n):
         design = train[:, :n].transpose(0, 2, 1).reshape(-1, n)
         w, _, rank, _ = np.linalg.lstsq(design, train[:, -1].ravel(), rcond=None)
-        assert rank == n
+        if rank != n:
+            raise InsufficientSupport(f"design rank {rank} below {n}")
         return w
 
     def loss(z, w):
@@ -161,16 +166,30 @@ def synthetic():
     z[:, 5] += z[:, 4]
     e, _ = errors(z, z)
     assert e[:, 1].sum() < min(e[:, 0].sum(), e[:, 2].sum())
+    for check in (lambda: errors(np.zeros_like(z), z), lambda: gain(np.zeros((1, 3)))):
+        try:
+            check()
+        except InsufficientSupport:
+            continue
+        raise AssertionError("unsupported comparison accepted")
     print("synthetic screen, tie and win passed")
 
 
 def gain(e):
     b, a, r = e.sum(axis=0)
-    assert b > 0
+    if not b > 0:
+        raise InsufficientSupport("nonpositive or undefined baseline SSE")
     return 1 - a/b, 1 - r/b
 
 
 def forward(tracks):
+    try:
+        return _transfer(tracks)
+    except InsufficientSupport as exc:
+        print("insufficient support:", exc)
+
+
+def _transfer(tracks):
     months = []
     for m in (7, 8):
         v = {w: [p for p in tracks[w] if datetime.fromtimestamp(
